@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where is Fred?</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 1rem; max-width: 900px; margin-inline: auto; }
+  h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+  #status { opacity: .75; margin-bottom: 1rem; }
+  #map { height: 55vh; min-height: 320px; border-radius: 12px; z-index: 0; }
+  .readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; margin-top: 1rem; }
+  .card { border: 1px solid rgba(128,128,128,.35); border-radius: 10px; padding: .75rem; }
+  .card .label { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; opacity: .65; }
+  .card .value { font-size: 1.05rem; font-weight: 600; margin-top: .2rem; word-break: break-all; }
+  a { color: inherit; }
+  footer { margin-top: 1.5rem; font-size: .85rem; opacity: .65; }
+</style>
+</head>
+<body>
+<h1>Where is Fred?</h1>
+<div id="status">Loading…</div>
+<div id="map"></div>
+<div class="readout">
+  <div class="card"><div class="label">Coordinates</div><div class="value" id="coords">—</div></div>
+  <div class="card"><div class="label">Plus Code</div><div class="value" id="pluscode">—</div></div>
+  <div class="card"><div class="label">Last seen</div><div class="value" id="lastseen">—</div></div>
+  <div class="card"><div class="label">Accuracy</div><div class="value" id="acc">—</div></div>
+  <div class="card"><div class="label">Battery</div><div class="value" id="batt">—</div></div>
+  <div class="card"><div class="label">Speed</div><div class="value" id="vel">—</div></div>
+</div>
+<footer><span id="links"></span></footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// Open Location Code (Plus Code) encoder, standard algorithm, 10 digits.
+function plusCode(lat, lon) {
+  const A = '23456789CFGHJMPQRVWX';
+  lat = Math.min(90, Math.max(-90, lat));
+  if (lat === 90) lat -= 0.0000001;
+  lon = ((lon + 180) % 360 + 360) % 360 - 180;
+  let code = '', latVal = lat + 90, lonVal = lon + 180, place = 20;
+  for (let i = 0; i < 5; i++) {
+    const la = Math.floor(latVal / place), lo = Math.floor(lonVal / place);
+    code += A[la] + A[lo];
+    latVal -= la * place; lonVal -= lo * place;
+    place /= 20;
+    if (code.length === 8) code += '+';
+  }
+  return code;
+}
+
+const map = L.map('map').setView([51.1406, -0.4853], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+let marker = null, circle = null, trail = null;
+
+function ago(tst) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - tst);
+  if (s < 60) return s + 's ago';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm ago';
+  return Math.floor(s / 86400) + 'd ago';
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('api.php', { cache: 'no-store' });
+    const data = await res.json();
+    const p = data.latest;
+    if (!p) {
+      document.getElementById('status').textContent = 'No location received yet — waiting for the first OwnTracks ping.';
+      return;
+    }
+    const latlng = [p.lat, p.lon];
+    document.getElementById('status').textContent =
+      'Last reported ' + new Date(p.tst * 1000).toLocaleString('en-GB') + ' (' + ago(p.tst) + ')';
+    document.getElementById('coords').textContent = p.lat.toFixed(6) + ', ' + p.lon.toFixed(6);
+    document.getElementById('pluscode').textContent = plusCode(p.lat, p.lon);
+    document.getElementById('lastseen').textContent = ago(p.tst);
+    document.getElementById('acc').textContent = p.acc != null ? '±' + Math.round(p.acc) + ' m' : '—';
+    document.getElementById('batt').textContent = p.batt != null ? p.batt + '%' : '—';
+    document.getElementById('vel').textContent = p.vel != null ? Math.round(p.vel) + ' km/h' : '—';
+    document.getElementById('links').innerHTML =
+      '<a href="https://what3words.com/' + p.lat + ',' + p.lon + '" target="_blank" rel="noopener">View on what3words</a> · ' +
+      '<a href="https://www.google.com/maps?q=' + p.lat + ',' + p.lon + '" target="_blank" rel="noopener">Google Maps</a> · ' +
+      '<a href="https://www.openstreetmap.org/?mlat=' + p.lat + '&mlon=' + p.lon + '#map=16/' + p.lat + '/' + p.lon + '" target="_blank" rel="noopener">OpenStreetMap</a>';
+    if (!marker) { marker = L.marker(latlng).addTo(map); map.setView(latlng, 15); }
+    else marker.setLatLng(latlng);
+    if (circle) circle.remove();
+    if (p.acc) circle = L.circle(latlng, { radius: p.acc }).addTo(map);
+    if (trail) trail.remove();
+    if (data.history && data.history.length > 1) {
+      trail = L.polyline(data.history.map(h => [h.lat, h.lon]), { weight: 3, opacity: .6 }).addTo(map);
+    }
+  } catch (e) {
+    document.getElementById('status').textContent = 'Could not load location data.';
+  }
+}
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>
