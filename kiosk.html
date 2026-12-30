@@ -61,11 +61,20 @@ function render() {
 
 async function refresh() {
   try {
-    const res = await fetch('/api/location', { cache: 'no-store' });
+    const res = await fetch('/api/location?recent=300', { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     const p = data.latest;
-    if (!p) return;
+    if (!p) {
+      // Nothing in the last 5 minutes: hide the location, keep last-seen age.
+      latest = data.lastSeenTst ? { tst: data.lastSeenTst } : null;
+      if (marker) { marker.remove(); marker = null; }
+      if (circle) { circle.remove(); circle = null; }
+      if (trail) { trail.remove(); trail = null; }
+      document.getElementById('detail').textContent = 'No location in the last 5 minutes';
+      render();
+      return;
+    }
     latest = p;
     const latlng = [p.lat, p.lon];
     if (!marker) marker = L.marker(latlng).addTo(map);

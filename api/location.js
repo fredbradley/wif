@@ -69,9 +69,21 @@ export default async function handler(req, res) {
 
   if (req.method === 'GET') {
     const pings = await loadPings();
+    const lastSeenTst = pings.length ? pings[pings.length - 1].tst : null;
+    const recent = parseInt(req.query.recent || '0', 10);
+    if (recent > 0) {
+      const cutoff = Math.floor(Date.now() / 1000) - recent;
+      const fresh = pings.filter((ping) => ping.tst >= cutoff);
+      return res.status(200).json({
+        latest: fresh.length ? fresh[fresh.length - 1] : null,
+        history: fresh.slice(-100),
+        lastSeenTst,
+      });
+    }
     return res.status(200).json({
       latest: pings.length ? pings[pings.length - 1] : null,
       history: pings.slice(-100),
+      lastSeenTst,
     });
   }
 
