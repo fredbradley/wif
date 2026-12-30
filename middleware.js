@@ -25,5 +25,5 @@ export default function middleware(req) {
 }
 
 export const config = {
-  matcher: ['/', '/index.html', '/api/location'],
+  matcher: ['/', '/index.html', '/kiosk.html', '/api/location'],
 };

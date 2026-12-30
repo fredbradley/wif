@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Where is Fred? — Kiosk</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; background: #111; }
+  #map { position: fixed; inset: 0; z-index: 0; }
+  #overlay {
+    position: fixed; left: 16px; bottom: 16px; z-index: 1000;
+    background: rgba(17,17,17,.82); color: #fff; border-radius: 16px;
+    padding: 16px 20px; backdrop-filter: blur(6px); max-width: 80vw;
+  }
+  #overlay .label { font-size: 14px; text-transform: uppercase; letter-spacing: .08em; opacity: .65; }
+  #lastseen { font-size: 56px; font-weight: 700; line-height: 1.05; }
+  #detail { font-size: 18px; opacity: .85; margin-top: 4px; }
+  #stale { color: #ffb340; }
+  .leaflet-control-attribution { font-size: 10px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="overlay">
+  <div class="label">Fred last seen</div>
+  <div id="lastseen">—</div>
+  <div id="detail">Waiting for first ping…</div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map', { zoomControl: false }).setView([51.1406, -0.4853], 13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+let marker = null, circle = null, trail = null, latest = null, firstFix = true;
+
+function agoText(tst) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - tst);
+  if (s < 60) return s + 's ago';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm ago';
+  return Math.floor(s / 86400) + 'd ago';
+}
+
+function render() {
+  if (!latest) return;
+  const el = document.getElementById('lastseen');
+  el.textContent = agoText(latest.tst);
+  const stale = (Date.now() / 1000 - latest.tst) > 1800;
+  el.id = stale ? 'stale' : 'lastseen';
+  el.style.fontSize = '56px'; el.style.fontWeight = '700'; el.style.lineHeight = '1.05';
+  const bits = [new Date(latest.tst * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })];
+  if (latest.acc != null) bits.push('±' + Math.round(latest.acc) + ' m');
+  if (latest.batt != null) bits.push('battery ' + latest.batt + '%');
+  if (latest.vel != null && latest.vel > 0) bits.push(Math.round(latest.vel) + ' km/h');
+  document.getElementById('detail').textContent = bits.join(' · ');
+}
+
+async function refresh() {
+  try {
+    const res = await fetch('/api/location', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const p = data.latest;
+    if (!p) return;
+    latest = p;
+    const latlng = [p.lat, p.lon];
+    if (!marker) marker = L.marker(latlng).addTo(map);
+    else marker.setLatLng(latlng);
+    if (circle) circle.remove();
+    if (p.acc) circle = L.circle(latlng, { radius: p.acc }).addTo(map);
+    if (trail) trail.remove();
+    if (data.history && data.history.length > 1) {
+      trail = L.polyline(data.history.map(h => [h.lat, h.lon]), { weight: 4, opacity: .55 }).addTo(map);
+    }
+    if (firstFix) { map.setView(latlng, 15); firstFix = false; }
+    else map.panTo(latlng, { animate: true });
+    render();
+  } catch (e) { /* keep last view on transient errors */ }
+}
+refresh();
+setInterval(refresh, 30000);
+setInterval(render, 1000);
+
+// Keep the iPad screen awake in kiosk mode where supported.
+async function keepAwake() {
+  try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+keepAwake();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
+</script>
+</body>
+</html>
